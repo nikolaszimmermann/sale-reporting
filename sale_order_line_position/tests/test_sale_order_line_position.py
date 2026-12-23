@@ -1,5 +1,8 @@
 # Copyright 2021 Camptocamp SA
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl)
+from lxml import html
+
+from odoo import Command
 from odoo.tests import TransactionCase
 
 
@@ -107,3 +110,76 @@ class TestSaleOrderLinePosition(TransactionCase):
         self.order.state = "sent"
         self.order.order_line[0].unlink()
         self.assertEqual(new_line.position, 3)
+
+    def _get_report_rows(self, order):
+        """Return the row name and the cells of every row of the lines table."""
+        content = self.env["ir.actions.report"]._render_qweb_html(
+            "sale.action_report_saleorder", order.ids
+        )[0]
+        table = html.fromstring(content).xpath("//table[hasclass('o_main_table')]")[0]
+        return [(row.get("name"), row.xpath("./th|./td")) for row in table.iter("tr")]
+
+    def _assert_rows_match_header(self, rows):
+        width = len(rows[0][1])
+        for name, cells in rows[1:]:
+            if cells[-1].get("colspan") in ("99", "100"):
+                continue  # full width row
+            colspan = sum(int(cell.get("colspan", 1)) for cell in cells)
+            self.assertEqual(colspan, width, f"Row {name} is not aligned")
+
+    def test_report_section_columns(self):
+        """Section totals and collapsed sections stay in the amount column."""
+        line_vals = {"product_id": self.product.id, "price_unit": 10.0}
+        order = self.env["sale.order"].create(
+            {
+                "partner_id": self.partner.id,
+                "order_line": [
+                    Command.create({"display_type": "line_section", "name": "Section"}),
+                    Command.create(line_vals),
+                    Command.create(
+                        {"display_type": "line_subsection", "name": "Subsection"}
+                    ),
+                    Command.create(dict(line_vals, discount=10.0)),
+                    Command.create({"display_type": "line_note", "name": "Note"}),
+                    Command.create(
+                        {
+                            "display_type": "line_section",
+                            "name": "Collapsed",
+                            "collapse_composition": True,
+                        }
+                    ),
+                    Command.create(line_vals),
+                ],
+            }
+        )
+        rows = self._get_report_rows(order)
+        names = [name for name, _cells in rows]
+        self.assertIn("tr_section", names)
+        self.assertIn("tr_section_group", names)
+        self._assert_rows_match_header(rows)
+
+    def test_report_combo_columns(self):
+        """The line of a combo product shows its position."""
+        combo = self.env["product.combo"].create(
+            {
+                "name": "Combo",
+                "combo_item_ids": [Command.create({"product_id": self.product.id})],
+            }
+        )
+        combo_product = self.env["product.product"].create(
+            {
+                "name": "Combo Product",
+                "type": "combo",
+                "combo_ids": [Command.set(combo.ids)],
+            }
+        )
+        order = self.env["sale.order"].create(
+            {
+                "partner_id": self.partner.id,
+                "order_line": [Command.create({"product_id": combo_product.id})],
+            }
+        )
+        rows = self._get_report_rows(order)
+        self._assert_rows_match_header(rows)
+        combo_cells = dict(rows)["tr_combo"]
+        self.assertEqual(combo_cells[0].text_content().strip(), "001")
