@@ -20,9 +20,8 @@
         <xpath expr="//td[@name='td_section_group_name']" position="before">
             <td name="td_section_group_position" />
         </xpath>
-        <!-- The section name also spans the position column -->
-        <xpath expr="//td[@name='td_section_name']" position="attributes">
-            <attribute name="t-att-colspan">section_name_colspan + 1</attribute>
+        <xpath expr="//td[@name='td_section_name']" position="before">
+            <td name="td_section_position" />
         </xpath>
     </template>
 </odoo>
